@@ -11,7 +11,7 @@ memory for 1.5 seconds and never stored or sent anywhere.
    even very fast typing, scores low. A paw landing on several keys at once scores high.
 2. **Pauses.** When the score reaches the threshold, every keyboard event is held back
    before it reaches any app: typing, shortcuts, modifier keys, and media/brightness keys.
-   The menu bar paw turns **red**, and you get an optional sound and notification.
+   The menu bar paw becomes a filled circle, and you get an optional sound and notification.
 3. **Releases**, by any of:
    - **Auto-release**: about a second after the cat steps off and no keys are held.
      A cat parked on the keys keeps it paused until it leaves.
@@ -65,12 +65,14 @@ You can watch this live in **Settings → Detection**.
 
 Download the latest `PawPause.dmg` from
 [Releases](https://github.com/miladsafarzadeh1/PawPause-mac/releases/latest), drag Paw
-Pause to Applications and open it. A setup window walks you through the two permissions:
+Pause to Applications and open it. A setup window asks for one permission:
 
-- **System Settings → Privacy & Security → Accessibility**: lets Paw Pause hold back keys
-- **System Settings → Privacy & Security → Input Monitoring**: lets it see key presses
+- **System Settings → Privacy & Security → Accessibility**: lets Paw Pause see and hold
+  back keys. Click **Allow…** and switch Paw Pause on; the window comes back by itself.
 
-If macOS needs a relaunch to apply them, the window shows a **Restart Paw Pause** button.
+On the rare Mac that refuses that alone, the window also asks for **Input Monitoring**
+(Paw Pause is already added to that list, so you only flip the switch) and offers a
+restart if macOS needs one.
 
 ## Build from source
 
@@ -80,6 +82,16 @@ Requires Xcode 16 or later. The app runs on macOS 13 Ventura and later.
 2. In **Signing & Capabilities**, choose your Team (a free personal Apple ID works for
    local runs). Keep the App Sandbox **off**: event taps don't work sandboxed.
 3. Build and run. The app appears only in the menu bar.
+
+To test it like a real install (recommended, because permissions behave reliably for
+an app in /Applications), run:
+
+```bash
+scripts/install-local.sh --reset-permissions
+```
+
+It builds a Release copy, clears old permission entries, installs to /Applications
+and launches it. Run it again without the flag after each change.
 
 Run the detector tests (no Xcode project needed):
 
@@ -96,7 +108,7 @@ download button always points at the latest release.
 
 ## Testing without a cat
 
-- Press 4 neighbouring keys at once (A S D F) → red paw, keyboard paused.
+- Press 4 neighbouring keys at once (A S D F) → paw becomes a filled circle, keyboard paused.
 - Type normally, as fast as you like → passes through.
 - Press Esc on its own while paused → instant release.
 - Open **Settings → Detection** to see the live score while you try things.

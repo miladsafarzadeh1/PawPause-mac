@@ -21,9 +21,10 @@
 - If a cat is still sitting on the keys when you click Unlock, it pauses again right away.
 
 ### Easier to use
-- The menu bar paw turns red while the keyboard is paused.
-- New setup window that shows both permissions live and finishes on its own once
-  they're granted.
+- Monochrome menu bar paw: outline when off, filled when watching, filled circle while
+  the keyboard is paused.
+- Only Accessibility permission is needed (1.0 also demanded Input Monitoring). New setup
+  window shows it live and comes back to the front once it's granted.
 - Settings are remembered, and Paw Pause can open at login.
 - Away mode: arm automatically when you leave the Mac, and switch off when you move the mouse.
 - Choose apps where Paw Pause stays out of the way (games, steno).
