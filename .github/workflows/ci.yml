@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-and-build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detector tests
+        run: swift test
+
+      - name: Build app (unsigned)
+        run: |
+          xcodebuild -project PawPause.xcodeproj -scheme PawPause \
+            -configuration Release -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO build
