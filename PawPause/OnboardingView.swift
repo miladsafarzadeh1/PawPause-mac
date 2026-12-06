@@ -36,9 +36,22 @@ struct OnboardingView: View {
                 }
             }
 
-            Text("Click Allow, then switch Paw Pause on in the list that opens. This window comes back by itself.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !c.hasAccessibility {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Click Allow, then switch Paw Pause on in the list that opens. This window updates by itself.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Text("Already switched on and it still says not allowed?")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Reset Permission") { c.resetAccessibilityPermission() }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                    Text("That clears Paw Pause's old entry so you can switch it on again.")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
 
             Label("Nothing you type is stored or sent anywhere. Paw Pause only looks at which keys are down and when, for the last 1.5 seconds.",
                   systemImage: "lock.shield")

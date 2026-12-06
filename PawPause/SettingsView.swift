@@ -73,6 +73,27 @@ private struct GeneralSettings: View {
                 }
             }
 
+            Section {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(c.diagnosticsText())
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(c.diagnosticsText(), forType: .string)
+                    }
+                    Button("Reset Accessibility Permission") { c.resetAccessibilityPermission() }
+                }
+            } header: {
+                Text("Troubleshooting")
+            } footer: {
+                Text("If Paw Pause doesn't react, copy this and include it in your report. Reset clears Paw Pause's entry in Accessibility so you can switch it on again.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Stats") {
                 LabeledContent("Times paused", value: "\(c.walksBlocked)")
                 LabeledContent("Keystrokes stopped", value: "\(c.keysBlocked)")

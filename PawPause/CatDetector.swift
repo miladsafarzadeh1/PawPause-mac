@@ -85,6 +85,7 @@ final class CatDetector {
         static let rollLength = 5                       // different neighbouring keys in a row
         static let hammerCount = 5                      // same key, consecutive presses
         static let noStructureCount = 10
+        static let staleHeldAfter: TimeInterval = 2.0   // no key events this long = forget held keys
         static let epsilon = 1e-9
     }
 
@@ -92,10 +93,12 @@ final class CatDetector {
     var threshold: Double = 1.0
     /// When true the clamp only lifts by an explicit unlock (Esc or the menu).
     var stayLocked = false
-    /// Asks the system whether a key is physically down right now. Lets the detector drop
-    /// keys whose key-up it never saw (e.g. while macOS had the event tap disabled),
-    /// which would otherwise stay "held" forever and keep the clamp on.
-    var isKeyDown: (Int64) -> Bool = { _ in true }
+    /// Asks the system whether a key is physically down right now, so keys whose key-up
+    /// was never seen (e.g. while macOS had the event tap disabled) can be dropped.
+    /// macOS only answers truthfully for apps with Input Monitoring, so this is nil
+    /// without it: the detector then trusts key events, and forgets held keys after
+    /// `staleHeldAfter` seconds without any key event.
+    var isKeyDown: ((Int64) -> Bool)?
 
     private(set) var blocking = false
     private(set) var score: Double = 0
@@ -106,7 +109,8 @@ final class CatDetector {
     private var window: [Stroke] = []
     /// Keys currently held, with the time each went down.
     private var held: [Int64: TimeInterval] = [:]
-    private var lastActivity: TimeInterval = -.infinity
+    private var lastActivity: TimeInterval = -.infinity   // last key-down (incl. auto-repeat)
+    private var lastKeyEvent: TimeInterval = -.infinity   // last key-down or key-up
 
     /// CGKeyCode of Escape: the human override while paused.
     static let escapeKey: Int64 = 53
@@ -133,7 +137,9 @@ final class CatDetector {
     /// Feed a key-down. Returns true if the event should be swallowed.
     @discardableResult
     func feedDown(_ code: Int64, repeating: Bool, at t: TimeInterval) -> Bool {
+        resyncHeldKeys(keeping: code, at: t)
         lastActivity = t
+        lastKeyEvent = t
         if repeating {
             // Auto-repeat is the system repeating a held key. It says nothing about
             // typing speed, so it never counts as a press, but the key is clearly held.
@@ -142,22 +148,22 @@ final class CatDetector {
             held[code] = t
             window.append(Stroke(code: code, time: t))
         }
-        if held.count >= 3 { resyncHeldKeys(keeping: code) }
         prune(t)
         recompute(at: t)
         if score + Tuning.epsilon >= threshold { blocking = true }
         return blocking
     }
 
-    func feedUp(_ code: Int64) {
+    func feedUp(_ code: Int64, at t: TimeInterval? = nil) {
         held.removeValue(forKey: code)
+        if let t { lastKeyEvent = t }
     }
 
     /// Call on key-up and on a timer. Returns true on the call that releases the clamp.
     @discardableResult
     func tickAutoRelease(at t: TimeInterval) -> Bool {
         guard blocking, !stayLocked else { return false }
-        resyncHeldKeys()
+        resyncHeldKeys(at: t)
         guard held.isEmpty, t - lastActivity >= Tuning.releaseSilence else { return false }
         reset(at: t)
         return true
@@ -172,17 +178,24 @@ final class CatDetector {
         blocking = false
         score = 0
         firing = []
-        var stillDown: [Int64: TimeInterval] = [:]
-        for code in held.keys where isKeyDown(code) { stillDown[code] = t }
-        held = stillDown
+        resyncHeldKeys(at: t)
+        held = held.mapValues { _ in t }
     }
 
-    /// Drop held keys that are not physically down any more.
-    func resyncHeldKeys(keeping keep: Int64? = nil) {
-        for code in Array(held.keys) where code != keep && !isKeyDown(code) {
-            held.removeValue(forKey: code)
+    /// Drop held keys that are not really down any more: by asking the system when it
+    /// can, otherwise by forgetting everything after a long silence.
+    func resyncHeldKeys(keeping keep: Int64? = nil, at t: TimeInterval) {
+        if let isKeyDown {
+            for code in Array(held.keys) where code != keep && !isKeyDown(code) {
+                held.removeValue(forKey: code)
+            }
+        } else if t - lastKeyEvent > Tuning.staleHeldAfter {
+            held = held.filter { $0.key == keep }
         }
     }
+
+    /// Forget all held keys (key-ups may have been lost and they can't be checked).
+    func forgetHeldKeys() { held.removeAll() }
 
     func snapshot() -> DetectorSnapshot {
         DetectorSnapshot(score: score, threshold: threshold, firing: firing,

@@ -48,13 +48,10 @@ struct MenuView: View {
             Toggle("Cat Mode", isOn: Binding(get: { c.userArmed || c.armedForAway },
                                              set: { c.setArmed($0) }))
                 .toggleStyle(.switch)
+                .disabled(!c.hasPermissions)
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text("Sensitivity").font(.callout)
-                    Spacer()
-                    Text(c.sensitivityLabel).font(.caption).foregroundStyle(.secondary)
-                }
+                Text("Sensitivity").font(.callout)
                 Slider(value: $c.sensitivity, in: GuardController.thresholdRange) {
                     EmptyView()
                 } minimumValueLabel: {
@@ -170,8 +167,18 @@ final class WindowPresenter {
     private var windows: [String: NSWindow] = [:]
 
     func showOnboarding(controller: GuardController) {
+        let isNew = windows["onboarding"] == nil
         show(id: "onboarding", title: "Welcome to Paw Pause") {
             OnboardingView(c: controller) { [weak self] in self?.close("onboarding") }
+        }
+        guard isNew, let window = windows["onboarding"] else { return }
+        // Stay visible while the user is in System Settings: float above other windows,
+        // parked at the top left so it doesn't cover the Settings window.
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        if let screen = window.screen ?? NSScreen.main {
+            let area = screen.visibleFrame
+            window.setFrameTopLeftPoint(NSPoint(x: area.minX + 40, y: area.maxY - 40))
         }
     }
 

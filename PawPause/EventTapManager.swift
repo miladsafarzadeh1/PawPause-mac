@@ -22,6 +22,8 @@ final class EventTapManager: @unchecked Sendable {
     private var generation = 0          // bumps on every stop, ends the old tap thread
     private var suspended = false       // frontmost app is on the "don't watch" list
     private var keysStopped = 0         // fresh presses swallowed during the current clamp
+    private var keyPressesSeen = 0      // for the diagnostics panel
+    private var lastStartFailed = false
 
     // What each app has seen, so presses and releases always come in pairs.
     private var deliveredKeys = Set<Int64>()
@@ -42,10 +44,6 @@ final class EventTapManager: @unchecked Sendable {
         58: 0x0000_0020, 61: 0x0000_0040,   // left / right option
         63: 0x0080_0000,                    // fn
     ]
-
-    init() {
-        detector.isKeyDown = EventTapManager.isKeyPhysicallyDown
-    }
 
     static func isKeyPhysicallyDown(_ code: Int64) -> Bool {
         CGEventSource.keyState(.hidSystemState, key: CGKeyCode(truncatingIfNeeded: code))
@@ -69,6 +67,30 @@ final class EventTapManager: @unchecked Sendable {
     func setStayLocked(_ value: Bool) { locked { detector.stayLocked = value } }
 
     var isRunning: Bool { locked { tap != nil } }
+
+    /// Whether macOS answers "is this key down?" truthfully, which it only does with
+    /// Input Monitoring. Without it the detector relies on key events alone.
+    func setCanReadKeyState(_ value: Bool) {
+        locked { detector.isKeyDown = value ? Self.isKeyPhysicallyDown : nil }
+    }
+
+    struct Diagnostics {
+        var running = false
+        var enabled = false
+        var lastStartFailed = false
+        var keyPressesSeen = 0
+        var readsKeyState = false
+    }
+
+    func diagnostics() -> Diagnostics {
+        let (port, d): (CFMachPort?, Diagnostics) = locked {
+            (tap, Diagnostics(running: tap != nil, enabled: false, lastStartFailed: lastStartFailed,
+                              keyPressesSeen: keyPressesSeen, readsKeyState: detector.isKeyDown != nil))
+        }
+        var result = d
+        if let port { result.enabled = CGEvent.tapIsEnabled(tap: port) }
+        return result
+    }
 
     /// Pause watching (and lift any clamp) while an excluded app is in front.
     func setSuspended(_ value: Bool) {
@@ -103,7 +125,10 @@ final class EventTapManager: @unchecked Sendable {
             eventsOfInterest: mask,
             callback: tapCallback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else { return false }
+        ) else {
+            locked { lastStartFailed = true }
+            return false
+        }
 
         guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0) else {
             CFMachPortInvalidate(port)
@@ -112,6 +137,7 @@ final class EventTapManager: @unchecked Sendable {
 
         let gen: Int = locked {
             tap = port
+            lastStartFailed = false
             resetState()
             return generation
         }
@@ -180,12 +206,16 @@ final class EventTapManager: @unchecked Sendable {
     private func process(_ type: CGEventType, _ event: CGEvent) -> (Bool, Change) {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            // Key-ups may have been missed while the tap was off: drop keys that aren't down.
-            detector.resyncHeldKeys()
-            deliveredKeys = deliveredKeys.filter(Self.isKeyPhysicallyDown)
-            swallowedKeys = swallowedKeys.filter(Self.isKeyPhysicallyDown)
-            deliveredMods = deliveredMods.filter(Self.isKeyPhysicallyDown)
-            swallowedMods = swallowedMods.filter(Self.isKeyPhysicallyDown)
+            // Key-ups may have been missed while the tap was off.
+            if detector.isKeyDown != nil {
+                detector.resyncHeldKeys(at: Self.now())
+                deliveredKeys = deliveredKeys.filter(Self.isKeyPhysicallyDown)
+                swallowedKeys = swallowedKeys.filter(Self.isKeyPhysicallyDown)
+                deliveredMods = deliveredMods.filter(Self.isKeyPhysicallyDown)
+                swallowedMods = swallowedMods.filter(Self.isKeyPhysicallyDown)
+            } else {
+                detector.forgetHeldKeys()
+            }
             return (true, .none)
         }
 
@@ -197,11 +227,12 @@ final class EventTapManager: @unchecked Sendable {
         switch type {
         case .keyDown:
             let repeating = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            if !repeating { keyPressesSeen += 1 }
 
             // Escape on its own is the human override. A cat standing on Esc together
             // with other keys does not count.
             if code == CatDetector.escapeKey && blocking && !repeating {
-                detector.resyncHeldKeys(keeping: code)
+                detector.resyncHeldKeys(keeping: code, at: Self.now())
                 if detector.heldKeys(excluding: code).isEmpty {
                     swallowedKeys.insert(code)      // its key-up must not reach apps either
                     return (false, release())
@@ -219,7 +250,7 @@ final class EventTapManager: @unchecked Sendable {
             return (true, .none)
 
         case .keyUp:
-            detector.feedUp(code)
+            detector.feedUp(code, at: Self.now())
             let change: Change = detector.tickAutoRelease(at: Self.now()) ? finishClamp() : .none
             // An app that saw a key go down must see it come up, or it thinks it's stuck.
             if deliveredKeys.remove(code) != nil { return (true, change) }

@@ -7,13 +7,20 @@ private final class Keyboard {
     var physicallyDown = Set<Int64>()
     private(set) var blockedAt: TimeInterval?
 
-    init(threshold: Double = 1.0) {
+    private var lastTime: TimeInterval = 0
+
+    /// `canAskSystem: false` models a Mac without Input Monitoring, where the app can't
+    /// ask which keys are physically down.
+    init(threshold: Double = 1.0, canAskSystem: Bool = true) {
         detector.threshold = threshold
-        detector.isKeyDown = { [unowned self] in self.physicallyDown.contains($0) }
+        if canAskSystem {
+            detector.isKeyDown = { [unowned self] in self.physicallyDown.contains($0) }
+        }
     }
 
     @discardableResult
     func down(_ code: Int64, at t: TimeInterval, repeating: Bool = false) -> Bool {
+        lastTime = t
         physicallyDown.insert(code)
         let blocked = detector.feedDown(code, repeating: repeating, at: t)
         if blocked && blockedAt == nil { blockedAt = t }
@@ -22,7 +29,7 @@ private final class Keyboard {
 
     func up(_ code: Int64) {
         physicallyDown.remove(code)
-        detector.feedUp(code)
+        detector.feedUp(code, at: lastTime)
     }
 
     /// Types `text` with a press every `interval` seconds, each key held for `hold`.
@@ -37,7 +44,7 @@ private final class Keyboard {
         // By time; at the same instant, releases before presses.
         events.sort { $0.time != $1.time ? $0.time < $1.time : (!$0.isDown && $1.isDown) }
         for e in events {
-            if e.isDown { down(e.code, at: e.time) } else { up(e.code) }
+            if e.isDown { down(e.code, at: e.time) } else { lastTime = e.time; up(e.code) }
         }
     }
 
@@ -243,6 +250,47 @@ final class CatDetectorTests: XCTestCase {
         XCTAssertEqual(kb.detector.heldCount, 5)
         // The cat hasn't moved: auto-repeat alone re-clamps.
         XCTAssertTrue(kb.down(Keys.a, at: 1.05, repeating: true))
+    }
+
+    // MARK: Without Input Monitoring (the system can't be asked which keys are down)
+
+    func testFourKeysAtOnceBlocksWithoutAskingTheSystem() {
+        let kb = Keyboard(canAskSystem: false)
+        kb.down(Keys.a, at: 0)
+        kb.down(Keys.s, at: 0.01)
+        kb.down(Keys.d, at: 0.02)
+        XCTAssertTrue(kb.down(Keys.f, at: 0.03))
+    }
+
+    func testCatSittingBlocksWithoutAskingTheSystem() {
+        let kb = Keyboard(canAskSystem: false)
+        let keys: [Int64] = [Keys.a, Keys.s, Keys.d, Keys.f, Keys.g, Keys.h]
+        for (i, c) in keys.enumerated() { kb.down(c, at: Double(i) * 0.05) }
+        XCTAssertNotNil(kb.blockedAt)
+    }
+
+    func testFastTypingPassesWithoutAskingTheSystem() {
+        let kb = Keyboard(canAskSystem: false)
+        kb.type(String(repeating: sentence, count: 4), interval: 0.07, hold: 0.12)
+        XCTAssertNil(kb.blockedAt)
+    }
+
+    func testLostKeyUpsAreForgottenAfterSilence() {
+        let kb = Keyboard(canAskSystem: false)
+        for (i, c) in [Keys.a, Keys.s, Keys.d, Keys.f].enumerated() { kb.down(c, at: Double(i) * 0.01) }
+        XCTAssertTrue(kb.detector.blocking)
+        // Key-ups were lost: still paused shortly after...
+        XCTAssertFalse(kb.detector.tickAutoRelease(at: 1.5))
+        // ...but released once nothing has happened for a while.
+        XCTAssertTrue(kb.detector.tickAutoRelease(at: 2.5))
+    }
+
+    func testAutoReleaseWithoutAskingTheSystem() {
+        let kb = Keyboard(canAskSystem: false)
+        for (i, c) in [Keys.a, Keys.s, Keys.d, Keys.f].enumerated() { kb.down(c, at: Double(i) * 0.01) }
+        for c in [Keys.a, Keys.s, Keys.d, Keys.f] { kb.up(c) }
+        XCTAssertFalse(kb.detector.tickAutoRelease(at: 0.5))
+        XCTAssertTrue(kb.detector.tickAutoRelease(at: 1.1))
     }
 
     // MARK: Geometry

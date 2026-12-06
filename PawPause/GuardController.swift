@@ -200,6 +200,46 @@ final class GuardController: ObservableObject {
         openPrivacyPane("Privacy_Accessibility")
     }
 
+    /// Fixes the common "switched on in System Settings, but macOS still says no" case:
+    /// the list entry belongs to an older build with a different signature. Clearing
+    /// Paw Pause's entry and asking again creates a fresh one.
+    func resetAccessibilityPermission() {
+        let tccutil = Process()
+        tccutil.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        tccutil.arguments = ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "com.milad.PawPause"]
+        try? tccutil.run()
+        tccutil.waitUntilExit()
+        requestAccessibility()
+    }
+
+    /// Plain-text status for the Troubleshooting section, easy to copy into a bug report.
+    func diagnosticsText() -> String {
+        let d = tap.diagnostics()
+        let info = Bundle.main.infoDictionary
+        let version = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+        let watcher: String
+        if d.running {
+            watcher = d.enabled ? "running" : "running, but switched off by macOS"
+        } else if d.lastStartFailed {
+            watcher = "macOS refused to start it"
+        } else {
+            watcher = "off"
+        }
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return [
+            "Paw Pause \(version), macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",
+            "App: \(Bundle.main.bundlePath)",
+            "Accessibility: \(hasAccessibility ? "allowed" : "not allowed")",
+            "Input Monitoring: \(hasInputMonitoring ? "allowed" : "not allowed")",
+            "Cat Mode: \(userArmed ? "on" : "off")\(armedForAway ? " (away)" : "")",
+            "Keyboard watcher: \(watcher)",
+            "Key presses seen: \(d.keyPressesSeen)",
+            "Checks real key state: \(d.readsKeyState ? "yes" : "no")",
+            "Secure Input: \(secureInputOn ? "on" : "off")",
+            String(format: "Idle for: %.0f s", secondsSinceAnyInput()),
+        ].joined(separator: "\n")
+    }
+
     func requestInputMonitoring() {
         EventTapManager.requestInputMonitoring()
         openPrivacyPane("Privacy_ListenEvent")
@@ -263,17 +303,25 @@ final class GuardController: ObservableObject {
         } else if !want && tap.isRunning {
             tap.stop()
         }
-        isArmed = tap.isRunning
-        if !isArmed { isBlocking = false }
+        let running = tap.isRunning
+        if running != isArmed { isArmed = running }
+        if !isArmed && isBlocking { isBlocking = false }
     }
 
     /// Once a second: permissions, Secure Input, Away mode, tap health.
     private func housekeeping() {
         let hadPermissions = hasPermissions
         let wasArmed = isArmed
-        hasAccessibility = EventTapManager.hasAccessibility()
-        hasInputMonitoring = EventTapManager.hasInputMonitoring()
-        secureInputOn = IsSecureEventInputEnabled()
+        // Only publish real changes, so open menus and windows don't redraw every second.
+        let accessibility = EventTapManager.hasAccessibility()
+        if accessibility != hasAccessibility { hasAccessibility = accessibility }
+        let inputMonitoring = EventTapManager.hasInputMonitoring()
+        if inputMonitoring != hasInputMonitoring {
+            hasInputMonitoring = inputMonitoring
+            tap.setCanReadKeyState(inputMonitoring)
+        }
+        let secure = IsSecureEventInputEnabled()
+        if secure != secureInputOn { secureInputOn = secure }
 
         if awayModeEnabled && !userArmed && hasPermissions {
             if !armedForAway && secondsSinceAnyInput() >= Double(awayMinutes * 60) {
