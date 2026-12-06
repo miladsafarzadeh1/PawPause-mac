@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Carbon
+import Combine
 import CoreGraphics
 import ServiceManagement
 import UserNotifications
