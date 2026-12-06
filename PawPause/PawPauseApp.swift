@@ -16,22 +16,20 @@ struct PawPauseApp: App {
     }
 }
 
-/// Menu bar icon. Red while the keyboard is paused, so it's obvious at a glance.
+/// Menu bar icon, always monochrome. Outline = off, filled = watching,
+/// filled circle = keyboard paused.
 enum MenuBarIcon {
     static func image(for status: GuardController.Status) -> NSImage {
         let name: String
-        var color: NSColor?
         switch status {
-        case .blocking: name = "pawprint.fill"; color = .systemRed
+        case .blocking: name = "pawprint.circle.fill"
         case .armed, .away: name = "pawprint.fill"
-        case .needsSetup: name = "pawprint"; color = .systemOrange
-        case .off, .pausedForApp: name = "pawprint"
+        case .needsSetup, .off, .pausedForApp: name = "pawprint"
         }
-        let base = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        let config = color.map { base.applying(NSImage.SymbolConfiguration(paletteColors: [$0])) } ?? base
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: "Paw Pause")?
             .withSymbolConfiguration(config) ?? NSImage()
-        image.isTemplate = (color == nil)   // template = follows the menu bar's light/dark look
+        image.isTemplate = true   // monochrome: white on a dark menu bar, black on a light one
         return image
     }
 }
@@ -60,11 +58,11 @@ struct MenuView: View {
                 Slider(value: $c.sensitivity, in: GuardController.thresholdRange) {
                     EmptyView()
                 } minimumValueLabel: {
-                    Image(systemName: "tortoise").font(.caption2)
+                    Text("Relaxed").font(.caption2).foregroundStyle(.secondary)
                 } maximumValueLabel: {
-                    Image(systemName: "hare").font(.caption2)
+                    Text("Sensitive").font(.caption2).foregroundStyle(.secondary)
                 }
-                .help("Right catches cats sooner. Left gives very fast typists more room.")
+                .help("Sensitive catches cats a keystroke or two sooner. Relaxed gives very fast typists more room.")
             }
 
             Toggle("Stay paused until I unlock", isOn: $c.stayLocked)
@@ -92,9 +90,8 @@ struct MenuView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            Image(systemName: c.isBlocking || c.isArmed ? "pawprint.fill" : "pawprint")
+            Image(systemName: c.isBlocking ? "pawprint.circle.fill" : c.isArmed ? "pawprint.fill" : "pawprint")
                 .font(.title2)
-                .foregroundStyle(c.isBlocking ? Color.red : Color.primary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Paw Pause").font(.headline)
                 Text(c.statusText).font(.caption).foregroundStyle(.secondary)
@@ -124,16 +121,12 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var warnings: some View {
-        if !c.hasPermissions || c.needsRestart {
-            Notice(icon: "exclamationmark.triangle.fill", color: .orange,
-                   text: c.needsRestart
-                       ? "Permissions are on, but macOS wants Paw Pause restarted."
-                       : "Paw Pause needs two permissions before it can watch.") {
-                if c.needsRestart {
-                    Button("Restart Paw Pause") { c.restartApp() }
-                } else {
-                    Button("Set Up…") { WindowPresenter.shared.showOnboarding(controller: c) }
-                }
+        if !c.hasPermissions || c.tapFailed {
+            Notice(icon: "exclamationmark.triangle", color: .secondary,
+                   text: c.tapFailed
+                       ? "macOS hasn't let Paw Pause start yet."
+                       : "Paw Pause needs Accessibility permission before it can watch.") {
+                Button("Set Up…") { WindowPresenter.shared.showOnboarding(controller: c) }
             }
         } else if c.secureInputOn && c.isArmed {
             Notice(icon: "lock.shield", color: .orange,
@@ -188,6 +181,20 @@ final class WindowPresenter {
 
     func close(_ id: String) { windows[id]?.close() }
 
+    func bringToFrontIfOpen(_ id: String) {
+        guard let window = windows[id], window.isVisible else { return }
+        activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func activate() {
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     private func show<V: View>(id: String, title: String, content: () -> V) {
         let window: NSWindow
         if let existing = windows[id] {
@@ -200,11 +207,7 @@ final class WindowPresenter {
             window.center()
             windows[id] = window
         }
-        if #available(macOS 14.0, *) {
-            NSApp.activate()
-        } else {
-            NSApp.activate(ignoringOtherApps: true)
-        }
+        activate()
         window.makeKeyAndOrderFront(nil)
     }
 }

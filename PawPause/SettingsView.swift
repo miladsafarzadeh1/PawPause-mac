@@ -63,10 +63,12 @@ private struct GeneralSettings: View {
                 PermissionRow(title: "Accessibility",
                               detail: "Hold back keystrokes while a cat is detected.",
                               granted: c.hasAccessibility, action: { c.requestAccessibility() })
-                PermissionRow(title: "Input Monitoring",
-                              detail: "See key presses to spot paw patterns.",
-                              granted: c.hasInputMonitoring, action: { c.requestInputMonitoring() })
-                if c.needsRestart {
+                if c.tapFailed {
+                    PermissionRow(title: "Input Monitoring",
+                                  detail: "Only needed when macOS refuses Accessibility alone.",
+                                  granted: c.hasInputMonitoring, action: { c.requestInputMonitoring() })
+                }
+                if c.tapFailed && c.hasInputMonitoring {
                     Button("Restart Paw Pause to apply permissions") { c.restartApp() }
                 }
             }
@@ -95,7 +97,7 @@ private struct DetectionSettings: View {
                 } minimumValueLabel: {
                     Text("Relaxed").font(.caption)
                 } maximumValueLabel: {
-                    Text("High").font(.caption)
+                    Text("Sensitive").font(.caption)
                 }
                 LabeledContent("Current", value: "\(c.sensitivityLabel) (pauses at score \(String(format: "%.1f", c.threshold)))")
             } footer: {

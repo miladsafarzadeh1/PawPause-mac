@@ -16,7 +16,7 @@ struct OnboardingView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Welcome to Paw Pause").font(.title2.bold())
-                    Text("Paw Pause pauses your keyboard when your cat walks on it. To do that, macOS needs you to allow two things in System Settings.")
+                    Text("Paw Pause pauses your keyboard when your cat walks on it. To do that, macOS needs you to allow it in System Settings.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -27,12 +27,18 @@ struct OnboardingView: View {
                     detail: "Lets Paw Pause hold back keystrokes while a cat is on the keyboard.",
                     granted: c.hasAccessibility,
                     action: { c.requestAccessibility() })
-                PermissionRow(
-                    title: "Input Monitoring",
-                    detail: "Lets Paw Pause see key presses so it can spot paw patterns.",
-                    granted: c.hasInputMonitoring,
-                    action: { c.requestInputMonitoring() })
+                if c.tapFailed {
+                    PermissionRow(
+                        title: "Input Monitoring",
+                        detail: "This Mac also wants this one. Paw Pause is already in the list: switch it on.",
+                        granted: c.hasInputMonitoring,
+                        action: { c.requestInputMonitoring() })
+                }
             }
+
+            Text("Click Allow, then switch Paw Pause on in the list that opens. This window comes back by itself.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             Label("Nothing you type is stored or sent anywhere. Paw Pause only looks at which keys are down and when, for the last 1.5 seconds.",
                   systemImage: "lock.shield")
@@ -40,9 +46,9 @@ struct OnboardingView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if c.needsRestart {
-                Notice(icon: "arrow.clockwise.circle.fill", color: .orange,
-                       text: "Both permissions are on, but macOS only applies them after a restart.") {
+            if c.tapFailed && c.hasInputMonitoring {
+                Notice(icon: "arrow.clockwise.circle", color: .secondary,
+                       text: "The permissions are on, but macOS only applies them after a restart.") {
                     Button("Restart Paw Pause") { c.restartApp() }
                 }
             }
@@ -65,12 +71,12 @@ struct OnboardingView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
-                Button(c.hasPermissions ? "Start Watching" : "Waiting for Permissions…") {
+                Button(c.hasPermissions ? "Start Watching" : "Waiting for Permission…") {
                     c.completeOnboarding()
                     if c.isArmed || c.awayModeEnabled { close() }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!c.hasPermissions || c.needsRestart)
+                .disabled(!c.hasPermissions)
             }
         }
         .padding(24)

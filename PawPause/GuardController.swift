@@ -19,8 +19,9 @@ final class GuardController: ObservableObject {
     @Published private(set) var isBlocking = false
     @Published private(set) var hasAccessibility = false
     @Published private(set) var hasInputMonitoring = false
-    /// Permissions look granted but macOS still refused the tap: a relaunch fixes it.
-    @Published private(set) var needsRestart = false
+    /// Accessibility is on but macOS still refused the event tap. Usually fixed by also
+    /// allowing Input Monitoring, or by a relaunch. Retried every second.
+    @Published private(set) var tapFailed = false
     /// Another app turned on Secure Input, which hides keystrokes from every event tap.
     @Published private(set) var secureInputOn = false
     /// Name of the frontmost app when it is on the "don't watch" list.
@@ -66,6 +67,7 @@ final class GuardController: ObservableObject {
     private var lastNotification = Date.distantPast
     private var lastSound = Date.distantPast
     private var askedForNotifications = false
+    private var askedForInputMonitoring = false
 
     private enum Keys {
         static let armed = "armed", stayLocked = "stayLocked", threshold = "threshold"
@@ -118,13 +120,15 @@ final class GuardController: ObservableObject {
 
     // MARK: Derived UI state
 
-    var hasPermissions: Bool { hasAccessibility && hasInputMonitoring }
+    /// An active (key-blocking) event tap needs Accessibility. Input Monitoring is only a
+    /// fallback, requested if macOS refuses the tap anyway.
+    var hasPermissions: Bool { hasAccessibility }
 
     enum Status { case needsSetup, off, armed, away, pausedForApp, blocking }
 
     var status: Status {
         if isBlocking { return .blocking }
-        if !hasPermissions || needsRestart { return .needsSetup }
+        if !hasPermissions || tapFailed { return .needsSetup }
         if !isArmed { return .off }
         if pausedForApp != nil { return .pausedForApp }
         return armedForAway ? .away : .armed
@@ -133,7 +137,7 @@ final class GuardController: ObservableObject {
     var statusText: String {
         switch status {
         case .blocking: return "Paused: cat detected"
-        case .needsSetup: return needsRestart ? "Restart needed" : "Permissions needed"
+        case .needsSetup: return tapFailed ? "Couldn't start watching" : "Accessibility permission needed"
         case .off:
             return awayModeEnabled ? "Off. Arms after \(awayMinutes) min away" : "Off"
         case .pausedForApp: return "Not watching in \(pausedForApp ?? "this app")"
@@ -153,7 +157,7 @@ final class GuardController: ObservableObject {
 
     var sensitivityLabel: String {
         switch threshold {
-        case ..<0.85: return "High"
+        case ..<0.85: return "Sensitive"
         case ..<1.25: return "Balanced"
         default: return "Relaxed"
         }
@@ -245,10 +249,16 @@ final class GuardController: ObservableObject {
         let want = (userArmed || armedForAway) && hasPermissions
         if want && !tap.isRunning {
             if tap.start() {
-                needsRestart = false
+                tapFailed = false
                 if notifyOnClamp { requestNotificationAuth() }
             } else {
-                needsRestart = true      // granted, but this process can't use it yet
+                tapFailed = true
+                // Some macOS setups also want Input Monitoring. Asking once puts Paw Pause
+                // in that list so the user only has to flip the switch.
+                if !hasInputMonitoring && !askedForInputMonitoring {
+                    askedForInputMonitoring = true
+                    EventTapManager.requestInputMonitoring()
+                }
             }
         } else if !want && tap.isRunning {
             tap.stop()
@@ -260,6 +270,7 @@ final class GuardController: ObservableObject {
     /// Once a second: permissions, Secure Input, Away mode, tap health.
     private func housekeeping() {
         let hadPermissions = hasPermissions
+        let wasArmed = isArmed
         hasAccessibility = EventTapManager.hasAccessibility()
         hasInputMonitoring = EventTapManager.hasInputMonitoring()
         secureInputOn = IsSecureEventInputEnabled()
@@ -277,6 +288,12 @@ final class GuardController: ObservableObject {
             applyArming()
         }
         if isArmed { tap.ensureEnabled() }
+
+        // The user just flipped a switch in System Settings: bring the setup window back
+        // in front so it doesn't look like it vanished behind other windows.
+        if (hasPermissions && !hadPermissions) || (isArmed && !wasArmed) {
+            WindowPresenter.shared.bringToFrontIfOpen("onboarding")
+        }
     }
 
     private func secondsSinceAnyInput() -> Double {
