@@ -1,0 +1,108 @@
+import SwiftUI
+import AppKit
+
+/// First-run window: explains the two permissions, shows their live status, and arms
+/// Paw Pause once both are granted. Reopened from the menu whenever a permission is missing.
+struct OnboardingView: View {
+    @ObservedObject var c: GuardController
+    var close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Welcome to Paw Pause").font(.title2.bold())
+                    Text("Paw Pause pauses your keyboard when your cat walks on it. To do that, macOS needs you to allow two things in System Settings.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(spacing: 10) {
+                PermissionRow(
+                    title: "Accessibility",
+                    detail: "Lets Paw Pause hold back keystrokes while a cat is on the keyboard.",
+                    granted: c.hasAccessibility,
+                    action: { c.requestAccessibility() })
+                PermissionRow(
+                    title: "Input Monitoring",
+                    detail: "Lets Paw Pause see key presses so it can spot paw patterns.",
+                    granted: c.hasInputMonitoring,
+                    action: { c.requestInputMonitoring() })
+            }
+
+            Label("Nothing you type is stored or sent anywhere. Paw Pause only looks at which keys are down and when, for the last 1.5 seconds.",
+                  systemImage: "lock.shield")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if c.needsRestart {
+                Notice(icon: "arrow.clockwise.circle.fill", color: .orange,
+                       text: "Both permissions are on, but macOS only applies them after a restart.") {
+                    Button("Restart Paw Pause") { c.restartApp() }
+                }
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Open Paw Pause when I log in",
+                       isOn: Binding(get: { c.launchAtLogin }, set: { c.setLaunchAtLogin($0) }))
+                Toggle("Only watch when I'm away from the Mac", isOn: $c.awayModeEnabled)
+                Text(c.awayModeEnabled
+                     ? "Arms after \(c.awayMinutes) minutes without mouse or keyboard input, and turns off when you move the mouse."
+                     : "Cat Mode stays on all the time. Normal typing passes straight through.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Text("Try it: press four neighbouring keys at once, like A S D F. Press Esc on its own to release.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 12)
+                Button(c.hasPermissions ? "Start Watching" : "Waiting for Permissions…") {
+                    c.completeOnboarding()
+                    if c.isArmed || c.awayModeEnabled { close() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!c.hasPermissions || c.needsRestart)
+            }
+        }
+        .padding(24)
+        .frame(width: 500)
+    }
+}
+
+struct PermissionRow: View {
+    let title: String
+    let detail: String
+    let granted: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.title2)
+                .foregroundStyle(granted ? Color.green : Color.secondary)
+                .accessibilityLabel(granted ? "Allowed" : "Not allowed yet")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            if granted {
+                Text("Allowed").font(.callout).foregroundStyle(.secondary)
+            } else {
+                Button("Allow…", action: action)
+            }
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
