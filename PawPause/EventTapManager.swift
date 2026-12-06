@@ -71,7 +71,10 @@ final class EventTapManager: @unchecked Sendable {
     /// Whether macOS answers "is this key down?" truthfully, which it only does with
     /// Input Monitoring. Without it the detector relies on key events alone.
     func setCanReadKeyState(_ value: Bool) {
-        locked { detector.isKeyDown = value ? Self.isKeyPhysicallyDown : nil }
+        let check: ((Int64) -> Bool)? = value ? { Self.isKeyPhysicallyDown($0) } : nil
+        lock.lock()
+        detector.isKeyDown = check
+        lock.unlock()
     }
 
     struct Diagnostics {
