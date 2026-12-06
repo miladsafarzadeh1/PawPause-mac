@@ -3,6 +3,7 @@ import AppKit
 import Carbon
 import Combine
 import CoreGraphics
+import IOKit
 import ServiceManagement
 import UserNotifications
 
@@ -68,6 +69,7 @@ final class GuardController: ObservableObject {
     private var lastSound = Date.distantPast
     private var askedForNotifications = false
     private var askedForInputMonitoring = false
+    private var lastMouseLocation = NSEvent.mouseLocation
 
     private enum Keys {
         static let armed = "armed", stayLocked = "stayLocked", threshold = "threshold"
@@ -221,8 +223,12 @@ final class GuardController: ObservableObject {
         let tccutil = Process()
         tccutil.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
         tccutil.arguments = ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "com.milad.PawPause"]
-        try? tccutil.run()
-        tccutil.waitUntilExit()
+        do {
+            try tccutil.run()
+            tccutil.waitUntilExit()
+        } catch {
+            // Couldn't run it: asking again still helps in most cases.
+        }
         requestAccessibility()
     }
 
@@ -314,8 +320,9 @@ final class GuardController: ObservableObject {
                     EventTapManager.requestInputMonitoring()
                 }
             }
-        } else if !want && tap.isRunning {
-            tap.stop()
+        } else if !want {
+            if tap.isRunning { tap.stop() }
+            if tapFailed { tapFailed = false }   // nothing to start, so nothing failed
         }
         let running = tap.isRunning
         if running != isArmed { isArmed = running }
@@ -337,10 +344,14 @@ final class GuardController: ObservableObject {
         let secure = IsSecureEventInputEnabled()
         if secure != secureInputOn { secureInputOn = secure }
 
+        let mouse = NSEvent.mouseLocation
+        let pointerMoved = mouse != lastMouseLocation
+        lastMouseLocation = mouse
+
         if awayModeEnabled && !userArmed && hasPermissions {
             if !armedForAway && secondsSinceAnyInput() >= Double(awayMinutes * 60) {
                 armedForAway = true
-            } else if armedForAway && !isBlocking && secondsSincePointerInput() < 1.5 {
+            } else if armedForAway && !isBlocking && pointerMoved {
                 armedForAway = false     // someone moved the mouse: the human is back
             }
         }
@@ -358,18 +369,20 @@ final class GuardController: ObservableObject {
         }
     }
 
+    /// Seconds since any keyboard, mouse or trackpad input, from the system's HID idle
+    /// timer, which needs no permission.
     private func secondsSinceAnyInput() -> Double {
-        // kCGAnyInputEventType (~0) covers keyboard, mouse, trackpad and tablet.
-        guard let any = CGEventType(rawValue: ~0) else { return 0 }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any)
-    }
-
-    private func secondsSincePointerInput() -> Double {
-        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel,
-                                    .leftMouseDragged, .otherMouseDown]
-        return types
-            .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }
-            .min() ?? .infinity
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"),
+                                           &iterator) == KERN_SUCCESS else { return 0 }
+        defer { IOObjectRelease(iterator) }
+        let entry = IOIteratorNext(iterator)
+        guard entry != 0 else { return 0 }
+        defer { IOObjectRelease(entry) }
+        guard let value = IORegistryEntryCreateCFProperty(entry, "HIDIdleTime" as CFString,
+                                                          kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? NSNumber else { return 0 }
+        return value.doubleValue / 1_000_000_000   // nanoseconds
     }
 
     // MARK: Excluded apps

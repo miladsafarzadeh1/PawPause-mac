@@ -14,7 +14,10 @@ struct SettingsView: View {
             AppsSettings(c: c)
                 .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
         }
-        .frame(width: 520, height: 520)
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 20)
+        .frame(width: 560, height: 580)
     }
 }
 
