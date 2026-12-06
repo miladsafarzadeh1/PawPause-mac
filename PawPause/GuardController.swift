@@ -196,8 +196,22 @@ final class GuardController: ObservableObject {
     }
 
     func requestAccessibility() {
+        // Asking registers Paw Pause in the Accessibility list. Give macOS a moment to do
+        // that before opening System Settings, or the list can load without it.
         EventTapManager.requestAccessibility()
-        openPrivacyPane("Privacy_Accessibility")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            MainActor.assumeIsolated { self?.openPrivacyPane("Privacy_Accessibility") }
+        }
+    }
+
+    /// Selects Paw Pause in Finder, so it can be dragged into the Accessibility list or
+    /// found from that list's + button.
+    func revealAppInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+
+    var isInApplicationsFolder: Bool {
+        Bundle.main.bundlePath.hasPrefix("/Applications/")
     }
 
     /// Fixes the common "switched on in System Settings, but macOS still says no" case:

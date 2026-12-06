@@ -42,6 +42,18 @@ struct OnboardingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 4) {
+                        Text("Not in the list? Click + under the list and pick Paw Pause, or drag it in.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button("Show in Finder") { c.revealAppInFinder() }
+                            .buttonStyle(.link)
+                            .font(.caption)
+                    }
+                    if !c.isInApplicationsFolder {
+                        Text("Tip: move Paw Pause to your Applications folder first. macOS handles permissions more reliably there.")
+                            .font(.caption2).foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 4) {
                         Text("Already switched on and it still says not allowed?")
                             .font(.caption).foregroundStyle(.secondary)
                         Button("Reset Permission") { c.resetAccessibilityPermission() }
